@@ -220,3 +220,57 @@ AGENT_MAX_TOKENS=256
 ```
 
 如果使用 CPU 推理，本地 Qwen 的首次回答会明显慢于云端模型，这是正常现象。
+
+## 8. Docker 交付
+
+项目提供了单容器交付方式：
+
+- 容器内启动本地 Qwen 服务。
+- 容器内启动 FastAPI 后端。
+- 后端自动托管前端构建产物。
+- `models` 和 `data` 通过宿主机卷挂载持久化。
+- 视频渲染目录（`video_jobs`、`video_outputs`、`video_tts`、`video_subtitles`、`video_assets`）自动创建。
+
+构建与运行：
+
+```powershell
+docker build -t ai-voice-project .
+docker run --rm -p 8000:8000 -p 8001:8001 `
+  -v D:/ai_voice_project/models:/app/models `
+  -v D:/ai_voice_project/data:/app/data `
+  --env-file .env `
+  ai-voice-project
+```
+
+如果你改用独立 Milvus 服务器，再把 `RAG_MILVUS_URI` 切到 `http://localhost:19530` 即可。
+
+## 9. 视频生成流水线
+
+基于知识库内容，系统可以自动生成产品介绍视频：
+
+```text
+知识库检索
+  -> SOP 生成 (rag_pipeline/sop_builder.py)
+  -> 分镜脚本 (rag_pipeline/video_render.py)
+  -> 素材匹配 (materials/images/{product}/)
+  -> TTS 配音 (rag_pipeline/video_tts.py)
+  -> 字幕生成
+  -> FFmpeg 合成 MP4
+```
+
+核心接口：
+
+| 功能 | 接口 |
+| --- | --- |
+| 生成视频脚本 | `POST /api/video-script/generate` |
+| 创建渲染任务 | `POST /api/video-render/jobs` |
+| 查询渲染状态 | `GET /api/video-render/jobs/{job_id}` |
+| 上传视频素材 | `POST /api/video-render/jobs/{job_id}/assets/upload` |
+| 重新渲染 | `POST /api/video-render/jobs/{job_id}/render` |
+| 预览页 | `GET /api/video-render/jobs/{job_id}/preview` |
+
+关键依赖：
+
+- `edge-tts`：TTS 配音（微软 Edge TTS 服务，免费无需 API Key）
+- `ffmpeg`：视频合成
+- `Pillow`：图片格式转换

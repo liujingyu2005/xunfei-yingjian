@@ -9,6 +9,17 @@ set "PYTHON_EXE=C:\Users\888888\miniconda3\envs\ai_voice\python.exe"
 set "LOCAL_LLM_PORT=8001"
 set "LOCAL_LLM_MODEL_ID=Qwen/Qwen2.5-1.5B-Instruct"
 set "MODEL_DIR=%PROJECT_ROOT%models\Qwen--Qwen2.5-1.5B-Instruct\snapshots\master"
+set "MODEL_DIR_NESTED=%PROJECT_ROOT%models\models\Qwen--Qwen2.5-1.5B-Instruct\snapshots\master"
+
+set "MODEL_READY="
+if exist "%MODEL_DIR%\model.safetensors" set "MODEL_READY=1"
+if exist "%MODEL_DIR%\model.safetensors.index.json" set "MODEL_READY=1"
+if exist "%MODEL_DIR%\pytorch_model.bin" set "MODEL_READY=1"
+if exist "%MODEL_DIR%\pytorch_model.bin.index.json" set "MODEL_READY=1"
+if exist "%MODEL_DIR_NESTED%\model.safetensors" set "MODEL_READY=1"
+if exist "%MODEL_DIR_NESTED%\model.safetensors.index.json" set "MODEL_READY=1"
+if exist "%MODEL_DIR_NESTED%\pytorch_model.bin" set "MODEL_READY=1"
+if exist "%MODEL_DIR_NESTED%\pytorch_model.bin.index.json" set "MODEL_READY=1"
 
 if not exist "%PYTHON_EXE%" (
     echo [ERROR] Python not found: %PYTHON_EXE%
@@ -16,8 +27,10 @@ if not exist "%PYTHON_EXE%" (
     exit /b 1
 )
 
-if not exist "%MODEL_DIR%\model.safetensors" (
+if not defined MODEL_READY (
     if exist "%MODEL_DIR%\model.safetensors.incomplete" (
+        echo [ERROR] The local Qwen model is incomplete.
+    ) else if exist "%MODEL_DIR_NESTED%\model.safetensors.incomplete" (
         echo [ERROR] The local Qwen model is incomplete.
     ) else (
         echo [ERROR] The local Qwen model was not found.

@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChatLineRound, Search, Document } from '@element-plus/icons-vue'
+import { ChatLineRound, Search, Document, VideoCamera } from '@element-plus/icons-vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -11,7 +11,8 @@ const activeMenu = computed(() => route.path)
 const menus = [
   { index: '/', label: '问答对话', icon: ChatLineRound },
   { index: '/search', label: '检索测试', icon: Search },
-  { index: '/documents', label: '文档管理', icon: Document }
+  { index: '/documents', label: '文档管理', icon: Document },
+  { index: '/video-script', label: '视频脚本', icon: VideoCamera }
 ]
 
 function handleSelect(index) {

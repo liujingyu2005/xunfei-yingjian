@@ -1,6 +1,6 @@
-# 本地 RAG 知识库问答系统
+# 本地 RAG 知识库问答与智能视频生成系统
 
-这是一个面向本地知识库问答的项目，核心能力是把文档或网页内容入库，通过 BGE 向量检索、Milvus 存储、重排模型和本地 Qwen 大模型生成回答。当前默认问答引擎为项目内置的 LangChain Agent。
+这是一个面向本地知识库问答的项目，核心能力是把文档或网页内容入库，通过 BGE 向量检索、Milvus 存储、重排模型和本地 Qwen 大模型生成回答。同时支持基于知识库内容自动生成产品介绍视频。当前默认问答引擎为项目内置的 LangChain Agent。
 
 ## 当前状态
 
@@ -8,24 +8,39 @@
 - 前端：Vue 3 + Vite，构建产物由后端托管。
 - 向量库：默认使用 `data/milvus.db` 的 Milvus Lite，本地运行无需 Docker。
 - 本地 LLM：默认使用项目 `models` 目录中的 Qwen 快照，通过 `api.local_llm_api` 提供 OpenAI 兼容接口。
-- Agent：运行代码位于 `rag_pipeline/langchain_agent.py`，不依赖 `Codes`。
-- `Codes`：保留在仓库中作为学习和参考资料，不参与项目启动、入库、检索、问答流程。
+- Agent：运行代码位于 `rag_pipeline/langchain_agent.py`，不依赖外部教程目录。
+- 视频渲染：支持基于 SOP 脚本的分镜生成、TTS 配音、字幕生成和 FFmpeg 合成。
+- `Codes`：已从项目中移除，原作为学习参考资料，现不参与项目运行。
 
 ## 目录说明
 
 ```text
 ai_voice_project/
 ├─ api/                         # FastAPI 后端与本地 LLM 服务
-├─ rag_pipeline/                # RAG 入库、检索、重排、问答、Agent
+├─ rag_pipeline/                # RAG 入库、检索、重排、问答、Agent、视频渲染
 ├─ frontend/                    # Vue 前端
 ├─ data/                        # 本地数据目录，运行时生成内容默认不上传
+│   ├─ raw/                     # 用户上传原始文件
+│   ├─ markdown/                # 转换后的 Markdown
+│   ├─ chunks/                  # 分块缓存
+│   ├─ milvus.db                # Milvus Lite 向量库
+│   ├─ video_jobs/              # 视频渲染任务工作目录
+│   ├─ video_outputs/           # 视频最终输出（MP4）
+│   ├─ video_scripts/            # 视频脚本 JSON
+│   ├─ video_tts/               # TTS 配音轨道（MP3）
+│   ├─ video_subtitles/         # 字幕文件（SRT）
+│   └─ video_assets/            # 视频素材（上传的图片/视频）
 ├─ docs/                        # 项目文档
 ├─ materials/                   # 可入库的示例知识库材料
+│   └─ images/                  # 从材料中爬取的产品图片素材
 ├─ models/                      # 本地大模型目录，已被 Git 忽略
 ├─ report/                      # 日报、周报等报告
-├─ Codes/                       # 参考代码/教程，不参与运行
 ├─ start.bat                    # 一键启动后端、前端构建和本地 LLM
-└─ start-local-llm.bat          # 只启动本地 LLM
+├─ start-local-llm.bat          # 只启动本地 LLM
+├─ start-docker.bat             # Docker 一键启动
+├─ Dockerfile                   # 容器镜像构建
+├─ docker-compose.yml          # Docker Compose 编排
+└─ docker-entrypoint.sh         # 容器入口脚本
 ```
 
 ## 环境准备
@@ -131,6 +146,28 @@ http://127.0.0.1:8000/
 http://127.0.0.1:8001/v1
 ```
 
+## Docker 部署
+
+这个项目可以用一个容器同时运行本地 Qwen、FastAPI 后端和已构建好的前端页面。镜像不会打包本地模型，模型和运行数据需要挂载进容器。
+
+构建镜像：
+
+```powershell
+docker build -t ai-voice-project .
+```
+
+运行容器：
+
+```powershell
+docker run --rm -p 8000:8000 -p 8001:8001 `
+  -v D:/ai_voice_project/models:/app/models `
+  -v D:/ai_voice_project/data:/app/data `
+  --env-file .env `
+  ai-voice-project
+```
+
+如果你想让 Milvus 独立部署，可以先启动 [docker-compose.milvus.yml](D:/ai_voice_project/docker-compose.milvus.yml)，再把 `RAG_MILVUS_URI` 改成 `http://localhost:19530`。
+
 ## 主要接口
 
 | 功能 | 接口 |
@@ -146,6 +183,13 @@ http://127.0.0.1:8001/v1
 | 文档列表 | `GET /api/documents` |
 | 删除文档 | `DELETE /api/documents/{source}` |
 | 重建索引 | `POST /api/rebuild` |
+| 视频脚本生成 | `POST /api/video-script/generate` |
+| 视频渲染任务创建 | `POST /api/video-render/jobs` |
+| 渲染任务状态 | `GET /api/video-render/jobs/{job_id}` |
+| 素材状态查询 | `GET /api/video-render/jobs/{job_id}/assets` |
+| 素材上传 | `POST /api/video-render/jobs/{job_id}/assets/upload` |
+| 重新渲染 | `POST /api/video-render/jobs/{job_id}/render` |
+| 预览页面 | `GET /api/video-render/jobs/{job_id}/preview` |
 
 ## 问答链路
 
@@ -159,6 +203,34 @@ http://127.0.0.1:8001/v1
 ```
 
 前端问答页会把对话历史保存到浏览器本地存储，切换页面后不会丢失。推理过程默认折叠，避免占用太多页面空间。
+
+## 视频生成链路
+
+```text
+知识库内容
+  -> SOP 生成 (sop_builder.py)
+  -> 分镜脚本 (video_render.py)
+  -> 素材匹配 (materials/images/{product}/)
+  -> TTS 配音 (video_tts.py, edge-tts)
+  -> 字幕生成 (SRT)
+  -> FFmpeg 合成
+  -> MP4 输出 (data/video_outputs/)
+```
+
+视频渲染特性：
+
+- **SOP 驱动**：基于知识库内容生成产品介绍 SOP 文档，自动拆分为分镜脚本
+- **TTS 配音**：使用微软 Edge TTS（`edge-tts`）生成中文旁白，默认音色 `zh-CN-XiaoxiaoNeural`
+- **字幕自动生成**：每个分镜的语音文本自动生成 SRT 字幕
+- **素材管理**：支持上传产品图片/视频作为分镜素材，按产品名归类存放在 `materials/images/`
+- **预览与下载**：生成预览 GIF + HTML 预览页 + 最终 MP4 文件
+- **FFmpeg 合成**：视频画面、TTS 音轨、字幕通过 FFmpeg 合成为最终视频
+
+依赖要求：
+
+- `edge-tts`：TTS 配音功能，未安装时系统回退到无配音模式
+- `ffmpeg`：视频合成必需，需在系统 PATH 中可用
+- `Pillow`：WebP 图片自动转换
 
 ## 入库链路
 
@@ -244,6 +316,20 @@ LLM_MODEL=local-model
 - `data/raw/*`
 - `data/chunks/*`
 - `data/markdown/*`
+- `data/video_jobs/*`
+- `data/video_outputs/*`
+- `data/video_scripts/*`
+- `data/video_tts/*`
+- `data/video_subtitles/*`
+- `data/video_assets/*`
+- `materials/images/`
 - 临时日志和缓存
 
 仓库只应保存源码、文档、启动脚本、配置模板和少量示例材料。
+## Docker 部署入口
+
+主 README 只保留最简入口，完整 Docker 启动细节见：
+
+- [docs/docker-deployment.md](/D:/ai_voice_project/docs/docker-deployment.md)
+- [docker-compose.yml](/D:/ai_voice_project/docker-compose.yml)
+- [start-docker.bat](/D:/ai_voice_project/start-docker.bat)

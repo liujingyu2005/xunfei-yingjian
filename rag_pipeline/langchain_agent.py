@@ -77,7 +77,7 @@ def _create_chat_model():
         temperature=float(os.getenv("AGENT_TEMPERATURE", "0.2")),
         timeout=float(os.getenv("AGENT_LLM_TIMEOUT", "120")),
         max_retries=0,
-        max_completion_tokens=int(os.getenv("AGENT_MAX_TOKENS", "768")),
+        max_completion_tokens=int(os.getenv("AGENT_MAX_TOKENS", "512")),
     )
 
 

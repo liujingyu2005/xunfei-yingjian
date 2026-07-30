@@ -115,6 +115,29 @@ AGENT_MAX_TOKENS=256
 
 如果机器有 NVIDIA 显卡并且 PyTorch CUDA 可用，`api.local_llm_api` 会自动使用 GPU。否则会使用 CPU，速度会明显慢。
 
-## 7. Codes 目录说明
+## 7. 视频渲染与 Agent 协同
 
-`Codes` 目录保留在项目中，但只能作为参考资料使用。项目启动、Agent、入库、检索和问答都不应该 import 或调用 `Codes` 中的代码。
+视频生成流程依赖 Agent 能力：
+
+1. Agent 从知识库中检索产品信息
+2. 生成 SOP 文档（`rag_pipeline/sop_builder.py`）
+3. 将 SOP 拆分为分镜脚本
+4. 通过 Edge TTS 生成分镜旁白
+5. 使用 FFmpeg 合成为最终视频
+
+视频脚本生成接口 `POST /api/video-script/generate` 接收与 Agent 问答相同的知识库上下文，确保视频内容与知识库一致。
+
+## 8. Docker 部署
+
+容器部署时，推荐把 `models` 和 `data` 挂载到容器内：
+
+```powershell
+docker build -t ai-voice-project .
+docker run --rm -p 8000:8000 -p 8001:8001 `
+  -v D:/ai_voice_project/models:/app/models `
+  -v D:/ai_voice_project/data:/app/data `
+  --env-file .env `
+  ai-voice-project
+```
+
+容器启动后会先加载本地 Qwen，再启动后端。这样前端、后端、本地 LLM 都在同一个交付链路里。

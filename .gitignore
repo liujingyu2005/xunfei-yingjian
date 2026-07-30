@@ -27,8 +27,17 @@ data/raw/*
 data/milvus.db
 data/milvus.db.*
 data/milvus_test.db/
+data/video_jobs/
+data/video_outputs/
+data/video_scripts/
+data/video_assets/
+data/video_tts/
+data/video_subtitles/
 _qa_template_render/
 _uvicorn-test*.log
+
+# Materials generated assets
+materials/images/
 
 # Model / torch caches (local)
 .cache/

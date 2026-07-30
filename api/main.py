@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from typing import Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
@@ -19,6 +19,17 @@ from rag_pipeline.pipeline import ingest_one
 from rag_pipeline.qa import ask as rag_ask
 from rag_pipeline.langchain_agent import ask as agent_ask
 from rag_pipeline.langchain_agent import ask_stream as agent_ask_stream
+from rag_pipeline.sop_builder import build_video_script, generate_sop
+from rag_pipeline.video_render import (
+    create_render_job,
+    get_asset_status,
+    get_download_path,
+    get_preview_gif_path,
+    get_preview_path,
+    get_render_job,
+    rerender_job,
+    save_uploaded_asset,
+)
 from rag_pipeline import store_milvus
 
 from api import schemas
@@ -255,6 +266,135 @@ def rebuild():
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"rebuild failed: {e}")
     return {"status": "ok", "total_chunks": final_total}
+
+
+@app.post("/api/sop/generate", response_model=schemas.SOPResponse)
+def generate_sop_api(req: schemas.SOPGenerateRequest):
+    try:
+        embedder = get_embedder()
+        return generate_sop(
+            req.task_goal,
+            product_model=req.product_model,
+            top_k=req.top_k,
+            top_n=req.top_n,
+            embedder=embedder,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"sop generation failed: {e}")
+
+
+@app.post("/api/video-script/generate", response_model=schemas.VideoScriptResponse)
+def generate_video_script_api(req: schemas.VideoScriptGenerateRequest):
+    try:
+        embedder = get_embedder()
+        sop = generate_sop(
+            req.task_goal,
+            product_model=req.product_model,
+            top_k=req.top_k,
+            top_n=req.top_n,
+            embedder=embedder,
+        )
+        return build_video_script(sop)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"video script generation failed: {e}")
+
+
+@app.post("/api/video-render/jobs", response_model=schemas.VideoRenderJobResponse)
+def create_video_render_job(req: schemas.VideoRenderRequest):
+    try:
+        script = req.script.model_dump() if hasattr(req.script, "model_dump") else req.script.dict()
+        return create_render_job(
+            script,
+            output_format=req.output_format,
+            enable_tts=req.enable_tts,
+            tts_voice=req.tts_voice,
+            tts_rate=req.tts_rate,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"video render job failed: {e}")
+
+
+@app.get("/api/video-render/jobs/{job_id}", response_model=schemas.VideoRenderJobResponse)
+def video_render_job(job_id: str):
+    try:
+        return get_render_job(job_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="video render job not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"get video render job failed: {e}")
+
+
+@app.get("/api/video-render/jobs/{job_id}/assets", response_model=schemas.VideoAssetStatusResponse)
+def video_render_assets(job_id: str):
+    try:
+        return get_asset_status(job_id)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="video render job not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"get video assets failed: {e}")
+
+
+@app.post("/api/video-render/jobs/{job_id}/assets/upload", response_model=schemas.VideoAssetStatusResponse)
+def upload_video_asset(job_id: str, file: UploadFile = File(...), asset_name: str = Form(default="")):
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="file filename is required")
+    try:
+        content = file.file.read()
+        return save_uploaded_asset(job_id, file.filename, content, asset_name=asset_name)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="video render job not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"upload video asset failed: {e}")
+
+
+@app.post("/api/video-render/jobs/{job_id}/render", response_model=schemas.VideoRenderJobResponse)
+def rerender_video_job(job_id: str, req: schemas.VideoRenderOptionsRequest):
+    try:
+        return rerender_job(
+            job_id,
+            output_format=req.output_format,
+            enable_tts=req.enable_tts,
+            tts_voice=req.tts_voice,
+            tts_rate=req.tts_rate,
+        )
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="video render job not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"rerender video job failed: {e}")
+
+
+@app.get("/api/video-render/jobs/{job_id}/preview", response_class=FileResponse)
+def video_render_preview(job_id: str):
+    try:
+        return FileResponse(get_preview_path(job_id), media_type="text/html; charset=utf-8")
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="video render preview not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"get video render preview failed: {e}")
+
+
+@app.get("/api/video-render/jobs/{job_id}/preview.gif", response_class=FileResponse)
+def video_render_preview_gif(job_id: str):
+    try:
+        return FileResponse(get_preview_gif_path(job_id), media_type="image/gif")
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="video render preview gif not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"get video render preview gif failed: {e}")
+
+
+@app.get("/api/video-render/jobs/{job_id}/download", response_class=FileResponse)
+def video_render_download(job_id: str):
+    try:
+        path = get_download_path(job_id)
+        media_type = "video/mp4" if path.suffix.lower() == ".mp4" else "text/html; charset=utf-8"
+        return FileResponse(path, media_type=media_type, filename=path.name)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="video render artifact not found")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"download video render artifact failed: {e}")
 
 
 # ---------------------------------------------------------------------------
