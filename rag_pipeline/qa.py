@@ -409,7 +409,7 @@ def ask_stream(
         yield json.dumps({
             "type": "trace",
             "stage": "ReAct",
-            "thought": "把检索上下文和用户问题交给回答生成模块，要求回答只依据资料。",
+            "thought": "把重排后的检索上下文和用户问题交给本地大模型，要求回答只依据资料。",
             "action": _llm_action_label(),
             "observation": f"生成上下文长度 {len(context)} 字，来源片段 {len(hits)} 条。",
         }, ensure_ascii=False)
@@ -417,7 +417,7 @@ def ask_stream(
         yield json.dumps({
             "type": "trace",
             "stage": "ReAct",
-            "thought": "回答生成完成，准备做结果自检。",
+            "thought": "本地大模型回答生成完成，准备做结果自检。",
             "action": "observe_answer[]",
             "observation": f"回答长度 {len(answer)} 字。",
         }, ensure_ascii=False)

@@ -31,6 +31,8 @@ OUTPUT_ROOT = config.PROJECT_ROOT / "data" / "video_outputs"
 ASSET_ROOT = config.PROJECT_ROOT / "data" / "video_assets"
 SUBTITLE_ROOT = config.PROJECT_ROOT / "data" / "video_subtitles"
 SUPPORTED_VIDEO_EXTS = {".mp4", ".mov", ".m4v", ".avi", ".webm", ".mkv"}
+SUPPORTED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+SUPPORTED_ASSET_EXTS = SUPPORTED_VIDEO_EXTS | SUPPORTED_IMAGE_EXTS
 
 
 def ensure_video_dirs() -> None:
@@ -51,9 +53,43 @@ def _safe_asset_name(name: str) -> str:
     if candidate != (name or "").strip():
         raise ValueError("asset name must not contain path separators")
     suffix = Path(candidate).suffix.lower()
-    if suffix and suffix not in SUPPORTED_VIDEO_EXTS:
+    if suffix and suffix not in SUPPORTED_ASSET_EXTS:
         raise ValueError("unsupported asset extension")
     return candidate
+
+
+def _asset_matches_expected(path: Path, expected_name: str) -> bool:
+    expected = Path(expected_name)
+    suffix = path.suffix.lower()
+    if suffix not in SUPPORTED_ASSET_EXTS:
+        return False
+    return path.name == expected_name or path.stem == expected.stem
+
+
+def _find_asset_file(asset_dir: Path, expected_name: str) -> Path | None:
+    exact = asset_dir / expected_name
+    if exact.exists() and exact.is_file():
+        return exact
+    candidates = [
+        path
+        for path in asset_dir.rglob("*")
+        if path.is_file() and _asset_matches_expected(path, expected_name)
+    ]
+    if not candidates:
+        return None
+    candidates.sort(key=lambda path: (len(path.relative_to(asset_dir).parts), path.name.lower()))
+    return candidates[0]
+
+
+def _iter_asset_files(asset_dir: Path) -> list[Path]:
+    return sorted(
+        (
+            path
+            for path in asset_dir.rglob("*")
+            if path.is_file() and path.suffix.lower() in SUPPORTED_ASSET_EXTS
+        ),
+        key=lambda path: str(path.relative_to(asset_dir)).lower(),
+    )
 
 
 def _job_dir(job_id: str) -> Path:
@@ -338,15 +374,17 @@ def get_asset_status(
     asset_dir.mkdir(parents=True, exist_ok=True)
 
     expected = _expected_assets(script)
-    actual_files = {path.name: path for path in asset_dir.iterdir() if path.is_file()}
+    actual_files = _iter_asset_files(asset_dir)
+    consumed_files: set[Path] = set()
     assets = []
     ready_assets = 0
 
     for asset_name in expected:
-        path = actual_files.pop(asset_name, None)
+        path = _find_asset_file(asset_dir, asset_name)
         uploaded = path is not None
         if uploaded:
             ready_assets += 1
+            consumed_files.add(path.resolve())
         assets.append(
             {
                 "asset_name": asset_name,
@@ -358,10 +396,12 @@ def get_asset_status(
             }
         )
 
-    for extra_name, path in sorted(actual_files.items()):
+    for path in actual_files:
+        if path.resolve() in consumed_files:
+            continue
         assets.append(
             {
-                "asset_name": extra_name,
+                "asset_name": str(path.relative_to(asset_dir)),
                 "expected": False,
                 "uploaded": True,
                 "relative_path": _relative(path),
@@ -435,6 +475,8 @@ def _build_job_payload(
         "tts_dir": asset_status["tts_dir"],
         "tts_tracks_ready": asset_status["tts_tracks_ready"],
         "tts_tracks_total": asset_status["tts_tracks_total"],
+        "tts_engine": asset_status["tts_engine"],
+        "tts_fallback_used": asset_status["tts_fallback_used"],
         "subtitle_path": _relative(_subtitle_path(job_id)) if _subtitle_path(job_id).exists() else "",
         "subtitle_ready": _subtitle_path(job_id).exists(),
         "created_at": datetime.now().isoformat(timespec="seconds"),
@@ -452,7 +494,7 @@ def _build_segment_plan(job_id: str, script: dict[str, Any], *, enable_tts: bool
     for idx, scene in enumerate(scenes, start=1):
         base_duration = float(max(1, int(scene.get("duration") or 4)))
         asset_name = (scene.get("asset") or "").strip()
-        asset_path = asset_dir / asset_name if asset_name else None
+        asset_path = _find_asset_file(asset_dir, asset_name) if asset_name else None
         tts_path = track_path(job_id, idx)
         audio_path = tts_path if enable_tts and tts_path.exists() and tts_path.stat().st_size > 0 else None
         audio_duration = _probe_duration(audio_path) if audio_path else 0.0
@@ -488,7 +530,10 @@ def _render_video_only(job_id: str, script: dict[str, Any], segment_plan: list[d
         duration = item["segment_duration"]
         asset_path = item["asset_path"]
         if asset_path:
-            cmd.extend(["-i", str(asset_path)])
+            if asset_path.suffix.lower() in SUPPORTED_IMAGE_EXTS:
+                cmd.extend(["-loop", "1", "-t", f"{duration:.3f}", "-i", str(asset_path)])
+            else:
+                cmd.extend(["-i", str(asset_path)])
             used_real_assets += 1
         else:
             frame_path = frames_dir / f"frame_{idx + 1:03d}.png"
@@ -501,6 +546,7 @@ def _render_video_only(job_id: str, script: dict[str, Any], segment_plan: list[d
             f"[{idx}:v]fps=25,"
             f"scale=1280:720:force_original_aspect_ratio=decrease,"
             f"pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=white,"
+            "setsar=1,format=yuv420p,"
             f"tpad=stop_mode=clone:stop_duration={duration:.3f},"
             f"trim=duration={duration:.3f},setpts=PTS-STARTPTS[v{idx}]"
         )
@@ -534,6 +580,25 @@ def _render_video_only(job_id: str, script: dict[str, Any], segment_plan: list[d
             timeout=240,
         )
         log_path.write_text(result.stdout + "\n" + result.stderr, encoding="utf-8")
+    except subprocess.CalledProcessError as exc:
+        stdout = exc.stdout or ""
+        stderr = exc.stderr or ""
+        log_path.write_text(
+            "\n".join(
+                [
+                    f"returncode={exc.returncode}",
+                    "COMMAND:",
+                    " ".join(cmd),
+                    "STDOUT:",
+                    stdout,
+                    "STDERR:",
+                    stderr,
+                ]
+            ),
+            encoding="utf-8",
+        )
+        tail = "\n".join((stderr or stdout or str(exc)).splitlines()[-8:])
+        return None, used_real_assets, f"ffmpeg 视频渲染失败：{tail}"
     except Exception as exc:
         log_path.write_text(str(exc), encoding="utf-8")
         return None, used_real_assets, f"ffmpeg 视频渲染失败：{exc}"
@@ -741,7 +806,9 @@ def rerender_job(
     if enabled:
         if tts_available():
             try:
-                generate_tts_tracks(job_id, script, voice=voice, rate=rate)
+                tts_meta = generate_tts_tracks(job_id, script, voice=voice, rate=rate)
+                if tts_meta.get("fallback_used"):
+                    tts_note = "Edge TTS 未返回音频，已改用本机语音兜底。"
             except Exception as exc:
                 enabled = False
                 tts_note = f"TTS 生成失败，已回退到静音成片：{exc}"
@@ -788,7 +855,7 @@ def rerender_job(
             total_expected = len(_expected_assets(script))
             if total_expected and used_real_assets < total_expected:
                 status = "mp4_partial"
-                message = f"已生成 MP4；{used_real_assets}/{total_expected} 个素材使用了真实视频，其余位置使用预览占位画面。"
+                message = f"已生成 MP4；{used_real_assets}/{total_expected} 个素材使用了真实素材，其余位置使用预览占位画面。"
             elif total_expected:
                 status = "mp4_ready"
                 message = "已生成 MP4 视频，全部操作素材已接入。"
@@ -797,6 +864,8 @@ def rerender_job(
                 message = "已生成 MP4 视频预览。"
             if enabled:
                 message += " 已接入 TTS 配音。"
+                if tts_note:
+                    message += f" {tts_note}"
             if subtitle_path:
                 message += " 已附带字幕轨。"
         elif output_format == "mp4":
@@ -836,9 +905,16 @@ def save_uploaded_asset(job_id: str, filename: str, content: bytes, asset_name: 
     ensure_video_dirs()
     job_id = _clean_job_id(job_id)
     script = _load_script(job_id)
-    target_name = _safe_asset_name(asset_name or filename)
+    source_name = _safe_asset_name(filename)
+    requested_name = _safe_asset_name(asset_name) if asset_name else source_name
+    source_suffix = Path(source_name).suffix.lower()
+    requested = Path(requested_name)
+    target_name = requested_name
+    if source_suffix in SUPPORTED_IMAGE_EXTS and requested.suffix.lower() in SUPPORTED_VIDEO_EXTS:
+        target_name = f"{requested.stem}{source_suffix}"
+    target_name = _safe_asset_name(target_name)
     expected = set(_expected_assets(script))
-    if expected and target_name not in expected:
+    if expected and not any(_asset_matches_expected(Path(target_name), expected_name) for expected_name in expected):
         raise ValueError(f"asset name must match expected names: {', '.join(sorted(expected))}")
 
     path = _asset_dir(job_id) / target_name
@@ -873,10 +949,12 @@ def get_render_job(job_id: str) -> dict[str, Any]:
             "tts_ready": asset_status["tts_ready"],
             "tts_voice": asset_status["tts_voice"],
             "tts_rate": asset_status["tts_rate"],
-            "tts_dir": asset_status["tts_dir"],
-            "tts_tracks_ready": asset_status["tts_tracks_ready"],
-            "tts_tracks_total": asset_status["tts_tracks_total"],
-        }
+        "tts_dir": asset_status["tts_dir"],
+        "tts_tracks_ready": asset_status["tts_tracks_ready"],
+        "tts_tracks_total": asset_status["tts_tracks_total"],
+        "tts_engine": asset_status["tts_engine"],
+        "tts_fallback_used": asset_status["tts_fallback_used"],
+    }
     )
     return job
 

@@ -271,6 +271,18 @@ docker run --rm -p 8000:8000 -p 8001:8001 `
 
 关键依赖：
 
-- `edge-tts`：TTS 配音（微软 Edge TTS 服务，免费无需 API Key）
+- `edge-tts`：TTS 配音（微软 Edge TTS 服务，免费无需 API Key），不可用时自动回退到 Windows SAPI 本机语音
 - `ffmpeg`：视频合成
 - `Pillow`：图片格式转换
+
+素材支持：
+
+- 视频格式：`.mp4`、`.mov`、`.m4v`、`.avi`、`.webm`、`.mkv`
+- 图片格式：`.jpg`、`.jpeg`、`.png`、`.webp`（FFmpeg 自动转为定长视频段）
+- 素材可放在任务资产目录根目录或 `images/` 子目录，系统递归查找匹配
+
+TTS 兜底机制：
+
+- 优先使用 edge-tts 生成 MP3 音频
+- edge-tts 未安装或生成失败时，自动调用 Windows SAPI（PowerShell + `SAPI.SpVoice`）生成 WAV 音频
+- 前端通过 `tts_engine` 字段显示当前引擎（`edge_tts` 或 `windows_sapi`），`tts_fallback_used` 标识是否使用了兜底

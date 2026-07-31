@@ -205,6 +205,8 @@ class VideoRenderJobResponse(BaseModel):
     tts_dir: str = ""
     tts_tracks_ready: int = 0
     tts_tracks_total: int = 0
+    tts_engine: str = ""
+    tts_fallback_used: bool = False
     subtitle_path: str = ""
     subtitle_ready: bool = False
 
@@ -235,5 +237,7 @@ class VideoAssetStatusResponse(BaseModel):
     tts_dir: str = ""
     tts_tracks_ready: int = 0
     tts_tracks_total: int = 0
+    tts_engine: str = ""
+    tts_fallback_used: bool = False
     subtitle_path: str = ""
     subtitle_ready: bool = False

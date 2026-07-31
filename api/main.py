@@ -142,6 +142,16 @@ def qa(req: schemas.QARequest):
 
 def _qa_stream_generator(req: schemas.QARequest):
     from rag_pipeline.qa import ask_stream
+    yield json.dumps(
+        {
+            "type": "trace",
+            "stage": "Plan-and-Solve",
+            "thought": "已收到问题，正在准备检索和问答组件。",
+            "action": "qa_stream.accept[]",
+            "observation": "请求已进入后端流式问答流程。",
+        },
+        ensure_ascii=False,
+    ) + "\n"
     try:
         embedder = get_embedder()
         history = [{"role": msg.role, "content": msg.content} for msg in req.conversation_history]
@@ -403,11 +413,20 @@ def video_render_download(job_id: str):
 _frontend_dist = config.PROJECT_ROOT / "frontend" / "dist"
 if _frontend_dist.is_dir():
     _index_html = _frontend_dist / "index.html"
+    _frontend_assets = _frontend_dist / "assets"
 
     try:
         app.mount("/assets", StaticFiles(directory=str(_frontend_dist / "assets")), name="frontend_assets")
     except Exception:
         pass
+
+    @app.get("/assets/{asset_path:path}", response_class=FileResponse)
+    def frontend_asset(asset_path: str):
+        target = (_frontend_assets / asset_path).resolve()
+        assets_root = _frontend_assets.resolve()
+        if not str(target).startswith(str(assets_root)) or not target.is_file():
+            raise HTTPException(status_code=404, detail="frontend asset not found")
+        return FileResponse(target)
 
     @app.get("/{full_path:path}", response_class=FileResponse)
     def spa_fallback(full_path: str):

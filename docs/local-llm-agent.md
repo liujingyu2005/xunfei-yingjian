@@ -47,10 +47,13 @@ LLM_BASE_URL=http://localhost:8001/v1
 LLM_MODEL=local-model
 LOCAL_LLM_PORT=8001
 LOCAL_LLM_MODEL_ID=Qwen/Qwen2.5-1.5B-Instruct
+LOCAL_LLM_MAX_NEW_TOKENS=256
 AGENT_MAX_TOKENS=512
 AGENT_LLM_TIMEOUT=120
 AGENT_TEMPERATURE=0.2
 ```
+
+`LOCAL_LLM_MAX_NEW_TOKENS` 是本地 LLM 单次生成的 token 上限，请求中的 `max_tokens` 会被裁剪到此值，防止 CPU 推理时间过长。
 
 判断是否使用本地模型，看 `LLM_BASE_URL`：
 
@@ -111,7 +114,10 @@ http://127.0.0.1:8000/
 TOP_K_RECALL=10
 TOP_N_RERANK=2
 AGENT_MAX_TOKENS=256
+LOCAL_LLM_MAX_NEW_TOKENS=256
 ```
+
+本地 LLM 服务（`api.local_llm_api`）内置并发锁（`asyncio.Lock`），保证同一时刻只有一个推理请求在执行，避免模型状态竞争。推理通过 `asyncio.to_thread` 在后台线程执行，不阻塞 FastAPI 事件循环。
 
 如果机器有 NVIDIA 显卡并且 PyTorch CUDA 可用，`api.local_llm_api` 会自动使用 GPU。否则会使用 CPU，速度会明显慢。
 
@@ -122,7 +128,7 @@ AGENT_MAX_TOKENS=256
 1. Agent 从知识库中检索产品信息
 2. 生成 SOP 文档（`rag_pipeline/sop_builder.py`）
 3. 将 SOP 拆分为分镜脚本
-4. 通过 Edge TTS 生成分镜旁白
+4. 通过 Edge TTS 生成分镜旁白（edge-tts 不可用时回退到 Windows SAPI）
 5. 使用 FFmpeg 合成为最终视频
 
 视频脚本生成接口 `POST /api/video-script/generate` 接收与 Agent 问答相同的知识库上下文，确保视频内容与知识库一致。

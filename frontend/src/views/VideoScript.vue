@@ -448,20 +448,25 @@ function resetExample() {
                   <div class="asset-dir">{{ assetStatus.asset_dir }}</div>
                   <div class="asset-tip">
                     本地放入此目录或直接上传，文件名按当前任务目录内的
-                    <strong>step_01.mp4</strong> 这类命名即可。
+                    <strong>step_01.mp4 / step_01.jpg</strong> 这类命名即可；也支持放在
+                    <strong>images</strong> 子目录。
                 </div>
-                <div class="asset-meta">
-                  <el-tag>{{ assetStatus.ready_assets }}/{{ assetStatus.total_expected_assets }} 已就绪</el-tag>
-                  <el-tag :type="assetStatus.ffmpeg_available ? 'success' : 'warning'">
-                    {{ assetStatus.ffmpeg_available ? 'ffmpeg 已识别' : 'ffmpeg 未识别' }}
-                  </el-tag>
-                  <el-tag :type="assetStatus.tts_available ? 'success' : 'warning'">
-                    {{ assetStatus.tts_available ? 'TTS 已识别' : 'TTS 未识别' }}
-                  </el-tag>
-                  <el-tag v-if="assetStatus.tts_enabled">
-                    配音 {{ assetStatus.tts_tracks_ready }}/{{ assetStatus.tts_tracks_total }}
-                  </el-tag>
-                </div>
+                  <div class="asset-meta">
+                    <el-tag>{{ assetStatus.ready_assets }}/{{ assetStatus.total_expected_assets }} 已就绪</el-tag>
+                    <el-tag :type="assetStatus.ffmpeg_available ? 'success' : 'warning'">
+                      {{ assetStatus.ffmpeg_available ? 'ffmpeg 已识别' : 'ffmpeg 未识别' }}
+                    </el-tag>
+                    <el-tag :type="assetStatus.tts_available ? 'success' : 'warning'">
+                      {{ assetStatus.tts_available ? 'TTS 已识别' : 'TTS 未识别' }}
+                    </el-tag>
+                    <el-tag v-if="assetStatus.tts_enabled">
+                      配音 {{ assetStatus.tts_tracks_ready }}/{{ assetStatus.tts_tracks_total }}
+                    </el-tag>
+                    <el-tag v-if="assetStatus.tts_enabled" :type="assetStatus.tts_engine === 'windows_sapi' ? 'warning' : 'success'">
+                      {{ assetStatus.tts_engine === 'windows_sapi' ? '本机语音兜底' : 'Edge TTS' }}
+                    </el-tag>
+                    <el-tag v-if="assetStatus.tts_fallback_used" type="warning">TTS 已兜底</el-tag>
+                  </div>
                 </div>
 
                 <el-table :data="assetStatus?.assets || materialList" border size="small">
@@ -483,7 +488,7 @@ function resetExample() {
                         v-if="row.expected !== false && renderJob"
                         :show-file-list="false"
                         :http-request="(option) => uploadAsset(option, row.asset_name || row.asset)"
-                        accept=".mp4,.mov,.m4v,.avi,.webm,.mkv"
+                        accept=".mp4,.mov,.m4v,.avi,.webm,.mkv,.jpg,.jpeg,.png,.webp"
                       >
                         <el-button size="small" :icon="Upload">上传</el-button>
                       </el-upload>

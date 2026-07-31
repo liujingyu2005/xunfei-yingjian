@@ -1,7 +1,7 @@
 <script setup>
 import { ref, nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import { ChatLineRound, Loading, InfoFilled } from '@element-plus/icons-vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { ChatLineRound, Loading, InfoFilled, Delete } from '@element-plus/icons-vue'
 import { marked } from 'marked'
 import api from '../api'
 
@@ -13,6 +13,7 @@ const loading = ref(false)
 const messages = ref([])
 const chatBody = ref(null)
 const STORAGE_KEY = 'rag_qa_messages_v1'
+const REQUEST_TIMEOUT_MS = 180000
 
 const strategies = [
   { label: '默认', value: 'none', desc: '直接使用原始查询检索，速度最快' },
@@ -59,6 +60,56 @@ function saveMessages() {
   } catch (e) {
     console.warn('保存历史对话失败:', e)
   }
+}
+
+function getDeleteRange(index) {
+  const current = messages.value[index]
+  const prev = messages.value[index - 1]
+  const next = messages.value[index + 1]
+  if (!current) return null
+  if (current.role === 'user') {
+    if (next && next.role === 'assistant') {
+      return { start: index, count: 2 }
+    }
+    return { start: index, count: 1 }
+  }
+  if (current.role === 'assistant') {
+    if (prev && prev.role === 'user') {
+      return { start: index - 1, count: 2 }
+    }
+    return { start: index, count: 1 }
+  }
+  return { start: index, count: 1 }
+}
+
+async function deleteConversation(index) {
+  const current = messages.value[index]
+  const prev = messages.value[index - 1]
+  const next = messages.value[index + 1]
+  if (!current) return
+  if (current.pending || prev?.pending || next?.pending) {
+    ElMessage.warning('正在生成中的对话暂不支持删除')
+    return
+  }
+  const range = getDeleteRange(index)
+  if (!range) return
+  try {
+    await ElMessageBox.confirm(
+      '确定删除这轮历史对话吗？删除后将无法恢复。',
+      '删除历史对话',
+      {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        type: 'warning',
+      },
+    )
+  } catch {
+    return
+  }
+  messages.value.splice(range.start, range.count)
+  saveMessages()
+  await scrollToBottom()
+  ElMessage.success('已删除')
 }
 
 onMounted(async () => {
@@ -127,12 +178,16 @@ async function ask() {
   saveMessages()
   await scrollToBottom()
 
+  let timeoutId = null
   try {
+    const controller = new AbortController()
+    timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
     const response = await fetch('/api/qa-stream', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json'
       },
+      signal: controller.signal,
       body: JSON.stringify({
         query: q,
         top_k: topK.value,
@@ -191,11 +246,16 @@ async function ask() {
     }
   } catch (e) {
     console.error('问答失败:', e)
-    placeholder.content = '回答获取失败，请稍后重试。'
+    placeholder.content = e?.name === 'AbortError'
+      ? '本次回答超时，请缩小问题范围或稍后重试。'
+      : '回答获取失败，请稍后重试。'
     placeholder.pending = false
     saveMessages()
     await scrollToBottom()
   } finally {
+    if (timeoutId !== null) {
+      window.clearTimeout(timeoutId)
+    }
     loading.value = false
   }
 }
@@ -224,6 +284,12 @@ function onEnter(e) {
       >
         <div class="avatar">{{ msg.role === 'user' ? '我' : 'AI' }}</div>
         <div class="bubble">
+          <div class="bubble-actions" v-if="!msg.pending">
+            <el-button text size="small" class="delete-btn" @click="deleteConversation(i)">
+              <el-icon><Delete /></el-icon>
+              <span>删除</span>
+            </el-button>
+          </div>
           <template v-if="msg.role === 'user'">
             <div class="text">{{ msg.content }}</div>
           </template>
@@ -325,7 +391,7 @@ function onEnter(e) {
             <el-option v-for="s in strategies" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
           <el-tooltip :content="strategies.find(s => s.value === strategy)?.desc" placement="top">
-            <el-icon class="ctrl-tip">InfoFilled</el-icon>
+            <el-icon class="ctrl-tip"><InfoFilled /></el-icon>
           </el-tooltip>
         </div>
         <div class="ctrl-divider"></div>
@@ -335,7 +401,7 @@ function onEnter(e) {
           </label>
           <el-input-number v-model="topK" :min="1" :max="200" size="small" controls-position="right" class="ctrl-input-number" />
           <el-tooltip content="向量数据库返回的候选结果数，建议20~100" placement="top">
-            <el-icon class="ctrl-tip">InfoFilled</el-icon>
+            <el-icon class="ctrl-tip"><InfoFilled /></el-icon>
           </el-tooltip>
         </div>
         <div class="ctrl-divider"></div>
@@ -345,7 +411,7 @@ function onEnter(e) {
           </label>
           <el-input-number v-model="topN" :min="1" :max="20" size="small" controls-position="right" class="ctrl-input-number" />
           <el-tooltip content="重排后送入大模型的文档数，建议3~10" placement="top">
-            <el-icon class="ctrl-tip">InfoFilled</el-icon>
+            <el-icon class="ctrl-tip"><InfoFilled /></el-icon>
           </el-tooltip>
         </div>
       </div>
@@ -383,7 +449,7 @@ function onEnter(e) {
 .chat-body {
   flex: 1;
   overflow-y: auto;
-  padding: 24px;
+  padding: 32px;
 }
 
 .empty-tip {
@@ -412,15 +478,15 @@ function onEnter(e) {
 }
 
 .avatar {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%);
   color: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   flex-shrink: 0;
   box-shadow: 0 2px 8px rgba(59, 130, 246, 0.3);
@@ -432,10 +498,11 @@ function onEnter(e) {
 }
 
 .bubble {
-  max-width: 70%;
+  position: relative;
+  max-width: 78%;
   background: #ffffff;
   border-radius: 16px;
-  padding: 14px 18px;
+  padding: 18px 22px;
   white-space: normal;
   word-break: break-word;
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
@@ -448,9 +515,32 @@ function onEnter(e) {
   border: none;
 }
 
+.bubble-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
+
+.delete-btn {
+  padding: 0;
+  height: auto;
+  color: #94a3b8;
+  font-size: 13px;
+}
+
+.msg-user .delete-btn {
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.delete-btn:hover {
+  color: #ef4444;
+}
+
 .bubble .text {
   white-space: pre-wrap;
   color: #ffffff;
+  font-size: 16px;
+  line-height: 1.8;
 }
 
 .msg-user .bubble .text {
@@ -462,7 +552,8 @@ function onEnter(e) {
   align-items: center;
   gap: 8px;
   color: #94a3b8;
-  font-size: 14px;
+  font-size: 16px;
+  line-height: 1.8;
 }
 
 .rerank-tip {
@@ -737,16 +828,17 @@ function onEnter(e) {
 
 .input-bar {
   border-top: 1px solid #e8e8e8;
-  padding: 20px 24px;
+  padding: 24px 28px;
   background: linear-gradient(180deg, #fafbfc 0%, #ffffff 100%);
 }
 
 .ctrl-panel {
   display: flex;
   align-items: center;
-  gap: 28px;
+  flex-wrap: wrap;
+  gap: 18px 32px;
   margin-bottom: 16px;
-  padding: 16px 24px;
+  padding: 18px 24px;
   background: #ffffff;
   border-radius: 12px;
   border: 1px solid #e2e8f0;
@@ -763,7 +855,7 @@ function onEnter(e) {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: #334155;
   white-space: nowrap;
@@ -774,13 +866,24 @@ function onEnter(e) {
 }
 
 .ctrl-select {
-  width: 160px;
-  font-size: 14px;
+  width: 180px;
+  font-size: 16px;
+}
+
+.ctrl-select :deep(.el-select__wrapper) {
+  min-height: 36px;
+  font-size: 16px;
 }
 
 .ctrl-input-number {
-  width: 110px;
-  font-size: 14px;
+  width: 128px;
+  font-size: 16px;
+}
+
+.ctrl-input-number :deep(.el-input__wrapper),
+.ctrl-input-number :deep(.el-input__inner) {
+  min-height: 36px;
+  font-size: 16px;
 }
 
 .ctrl-input-number :deep(.el-input-number__decrease),
@@ -789,7 +892,7 @@ function onEnter(e) {
 }
 
 .ctrl-tip {
-  font-size: 16px;
+  font-size: 18px;
   color: #94a3b8;
   cursor: help;
   padding: 4px;
@@ -800,6 +903,16 @@ function onEnter(e) {
 .ctrl-tip:hover {
   color: #64748b;
   background: #e2e8f0;
+}
+
+.ctrl-tip :deep(svg) {
+  width: 18px;
+  height: 18px;
+}
+
+:deep(.el-select-dropdown__item),
+:deep(.el-tooltip__trigger) {
+  font-size: 15px;
 }
 
 .ctrl-divider {
@@ -821,6 +934,18 @@ function onEnter(e) {
   transition: all 0.2s;
 }
 
+.question-input :deep(.el-textarea__inner) {
+  min-height: 52px !important;
+  padding: 14px 16px;
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+.question-input :deep(.el-textarea__inner::placeholder) {
+  color: #64748b;
+  font-size: 16px;
+}
+
 .question-input:hover {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
 }
@@ -830,11 +955,11 @@ function onEnter(e) {
 }
 
 .send-btn {
-  height: 44px;
-  padding: 0 24px;
+  height: 52px;
+  padding: 0 28px;
   border-radius: 12px;
   font-weight: 500;
-  font-size: 14px;
+  font-size: 16px;
   box-shadow: 0 4px 12px rgba(22, 119, 255, 0.3);
   transition: all 0.2s;
 }
@@ -849,8 +974,8 @@ function onEnter(e) {
 }
 
 .markdown-body {
-  font-size: 14px;
-  line-height: 1.7;
+  font-size: 16px;
+  line-height: 1.8;
   color: #1f2937;
 }
 

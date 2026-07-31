@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 import time
 from contextlib import asynccontextmanager
@@ -60,6 +61,7 @@ class ChatCompletionResponse(BaseModel):
 
 model = None
 tokenizer = None
+generation_lock = asyncio.Lock()
 
 
 def _snapshot_has_weights(model_dir: Path) -> bool:
@@ -148,8 +150,7 @@ def list_models():
     }
 
 
-@app.post("/v1/chat/completions", response_model=ChatCompletionResponse)
-async def chat_completions(request: ChatCompletionRequest):
+def _run_chat_completion(request: ChatCompletionRequest) -> ChatCompletionResponse:
     global model, tokenizer
 
     if model is None or tokenizer is None:
@@ -164,7 +165,11 @@ async def chat_completions(request: ChatCompletionRequest):
         )
         inputs = tokenizer(text, return_tensors="pt", truncation=True, max_length=4096)
         inputs = {key: val.to(model.device) for key, val in inputs.items()}
-        max_new_tokens = request.max_completion_tokens or request.max_tokens or 512
+        requested_tokens = request.max_completion_tokens or request.max_tokens or 512
+        max_new_tokens = min(
+            requested_tokens,
+            int(os.getenv("LOCAL_LLM_MAX_NEW_TOKENS", "256")),
+        )
 
         with torch.no_grad():
             generated_ids = model.generate(
@@ -204,6 +209,12 @@ async def chat_completions(request: ChatCompletionRequest):
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/v1/chat/completions", response_model=ChatCompletionResponse)
+async def chat_completions(request: ChatCompletionRequest):
+    async with generation_lock:
+        return await asyncio.to_thread(_run_chat_completion, request)
 
 
 if __name__ == "__main__":

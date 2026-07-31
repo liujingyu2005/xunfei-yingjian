@@ -7,10 +7,9 @@
 - 后端：FastAPI，入口为 `api.main:app`。
 - 前端：Vue 3 + Vite，构建产物由后端托管。
 - 向量库：默认使用 `data/milvus.db` 的 Milvus Lite，本地运行无需 Docker。
-- 本地 LLM：默认使用项目 `models` 目录中的 Qwen 快照，通过 `api.local_llm_api` 提供 OpenAI 兼容接口。
-- Agent：运行代码位于 `rag_pipeline/langchain_agent.py`，不依赖外部教程目录。
-- 视频渲染：支持基于 SOP 脚本的分镜生成、TTS 配音、字幕生成和 FFmpeg 合成。
-- `Codes`：已从项目中移除，原作为学习参考资料，现不参与项目运行。
+- 本地 LLM：默认使用项目 `models` 目录中的 Qwen 快照，通过 `api.local_llm_api` 提供 OpenAI 兼容接口，支持并发锁和 token 上限裁剪。
+- Agent：运行代码位于 `rag_pipeline/langchain_agent.py`，流式问答逐步输出推理过程。
+- 视频渲染：支持基于 SOP 脚本的分镜生成、TTS 配音（Edge TTS + Windows SAPI 兜底）、字幕生成和 FFmpeg 合成，素材支持图片和视频。
 
 ## 目录说明
 
@@ -35,6 +34,7 @@ ai_voice_project/
 │   └─ images/                  # 从材料中爬取的产品图片素材
 ├─ models/                      # 本地大模型目录，已被 Git 忽略
 ├─ report/                      # 日报、周报等报告
+├─ tools/                       # 辅助脚本（报告填充、环境检查、笔记）
 ├─ start.bat                    # 一键启动后端、前端构建和本地 LLM
 ├─ start-local-llm.bat          # 只启动本地 LLM
 ├─ start-docker.bat             # Docker 一键启动
@@ -220,15 +220,15 @@ docker run --rm -p 8000:8000 -p 8001:8001 `
 视频渲染特性：
 
 - **SOP 驱动**：基于知识库内容生成产品介绍 SOP 文档，自动拆分为分镜脚本
-- **TTS 配音**：使用微软 Edge TTS（`edge-tts`）生成中文旁白，默认音色 `zh-CN-XiaoxiaoNeural`
+- **TTS 配音**：优先使用微软 Edge TTS（`edge-tts`）生成中文旁白，默认音色 `zh-CN-XiaoxiaoNeural`；edge-tts 不可用时自动回退到 Windows SAPI 本机语音生成 WAV 音频
 - **字幕自动生成**：每个分镜的语音文本自动生成 SRT 字幕
-- **素材管理**：支持上传产品图片/视频作为分镜素材，按产品名归类存放在 `materials/images/`
+- **素材管理**：支持上传产品图片（`.jpg/.jpeg/.png/.webp`）和视频（`.mp4/.mov/.webm` 等）作为分镜素材，支持子目录查找；按产品名归类存放在 `materials/images/`
 - **预览与下载**：生成预览 GIF + HTML 预览页 + 最终 MP4 文件
-- **FFmpeg 合成**：视频画面、TTS 音轨、字幕通过 FFmpeg 合成为最终视频
+- **FFmpeg 合成**：视频画面、TTS 音轨、字幕通过 FFmpeg 合成为最终视频，图片素材自动转为定长视频段
 
 依赖要求：
 
-- `edge-tts`：TTS 配音功能，未安装时系统回退到无配音模式
+- `edge-tts`：TTS 配音功能（可选），未安装时自动回退到 Windows SAPI 本机语音
 - `ffmpeg`：视频合成必需，需在系统 PATH 中可用
 - `Pillow`：WebP 图片自动转换
 
